@@ -39,7 +39,7 @@ namespace MelonLoader.Fixes.Il2CppInterop
                 MelonDebug.Msg($"Patching Il2CppInterop InjectorHelpers.Setup...");
                 _setupTranspiler = thisType.GetMethod(nameof(Setup_Transpiler), BindingFlags.NonPublic | BindingFlags.Static);
                 Core.HarmonyInstance.Patch(_setupMethod,
-                    null,
+                    new HarmonyMethod(thisType.GetMethod(nameof(Setup_Prefix), BindingFlags.NonPublic | BindingFlags.Static)),
                     null,
                     new HarmonyMethod(_setupTranspiler));
             }
@@ -65,6 +65,24 @@ namespace MelonLoader.Fixes.Il2CppInterop
                 return true;
 
             return false;
+        }
+
+        // A missing GenericMethod::GetMethod only affects generic methods on injected types,
+        // but Hook.ApplyHook throws for it, which stops the whole Support Module from loading.
+        // https://github.com/LavaGang/MelonLoader/issues/1258
+        private static void Setup_Prefix()
+        {
+            if (!ShouldUseNewHook())
+                return;
+
+            object hook = AccessTools.Field(_injectorType, "GenericMethodGetMethodHook_Unity6").GetValue(null);
+            FieldInfo isApplied = AccessTools.Field(hook.GetType(), "_isApplied");
+            if ((bool)isApplied.GetValue(hook)
+                || (IntPtr)AccessTools.Method(hook.GetType(), "FindTargetMethod").Invoke(hook, null) != IntPtr.Zero)
+                return;
+
+            MelonLogger.Warning("GenericMethod::GetMethod not found, generic methods on injected types will not work!");
+            isApplied.SetValue(hook, true);
         }
 
         private static IEnumerable<CodeInstruction> Setup_Transpiler(IEnumerable<CodeInstruction> instructions)
